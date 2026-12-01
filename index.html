@@ -345,11 +345,11 @@
             <h2 id="scannerMatchTitle">Identify and confirm</h2>
           </div>
           <label for="scannerSearch">Manual card search
-            <input id="scannerSearch" type="search" placeholder="Search card name or set code" autocomplete="off">
+            <input id="scannerSearch" type="search" placeholder="Search name, set code, card ID, or archetype" autocomplete="off">
           </label>
           <div id="scannerOcrText" class="scanner-ocr-text" hidden></div>
           <div id="scannerMatches" class="scanner-matches" aria-live="polite">
-            <p class="empty">Capture or upload a card to see likely matches, or search by name or set code.</p>
+            <p class="empty">Capture or upload a card to see likely matches, or search by name, set code, card ID, or archetype.</p>
           </div>
           <div id="scannerSelectedCard" class="scanner-selected-card" hidden>
             <div id="scannerSelectedPreview"></div>
@@ -362,6 +362,7 @@
               <label for="scannerQueueQuantity">Quantity
                 <input id="scannerQueueQuantity" type="number" min="1" step="1" value="1">
               </label>
+              <button type="button" class="btn" id="scannerViewRulings">View card rulings</button>
               <button type="button" class="btn primary" id="scannerQueueButton" onclick="queueSelectedScannerCard()">Add to scan queue</button>
             </div>
           </div>
@@ -381,6 +382,7 @@
           <figure><figcaption>Processed card image</figcaption><img id="scannerDebugCard" alt="Preprocessed card image"></figure>
           <figure><figcaption>Card name region</figcaption><img id="scannerDebugName" alt="Preprocessed card name crop"></figure>
           <figure><figcaption>Set code region</figcaption><img id="scannerDebugCode" alt="Preprocessed card set code crop"></figure>
+          <figure><figcaption>Card text region</figcaption><img id="scannerDebugText" alt="Preprocessed card text crop"></figure>
         </div>
         <div class="scanner-debug-metrics">
           <div><strong>Image and processing timings</strong><pre id="scannerDebugMetrics"></pre></div>

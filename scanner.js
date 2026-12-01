@@ -9,6 +9,7 @@ const SCANNER_OCR_LOAD_TIMEOUT = 30000;
 const SCANNER_OCR_TIMEOUT = 45000;
 const SCANNER_NAME_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'&- ";
 const SCANNER_CODE_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/";
+const SCANNER_TEXT_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'\"&-()/.,:;!?%+*_=<>[] ";
 
 let scannerWorkerPromise = null;
 let scannerWorkerInstance = null;
@@ -50,6 +51,14 @@ function scannerNormalizeText(value) {
 
 function scannerNormalizeCode(value) {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function scannerDescriptionTokens(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .match(/[a-z0-9]{2,}/g) || [];
 }
 
 function scannerNameSimilarity(left, right) {
@@ -166,10 +175,43 @@ function buildScannerIndex() {
   scannerIndexPromise = loadLocalCardDatabase().then(cards => {
     const byCode = new Map();
     const byName = new Map();
+    const byId = new Map();
+    const byArchetype = new Map();
+    const descriptionTokens = [];
+    const descriptionFrequency = new Map();
 
     cards.forEach(card => {
       const nameKey = scannerNormalizeText(card.name);
       if (nameKey) byName.set(nameKey, card);
+      const miscInfo = Array.isArray(card.misc_info) ? card.misc_info : [card.misc_info];
+      const ids = [
+        card.id,
+        card.card_id,
+        card.cardId,
+        card.passcode,
+        card.konami_id,
+        card.konamiId,
+        ...miscInfo.flatMap(info => [info?.konami_id, info?.konamiId])
+      ];
+      ids.forEach(id => {
+        if (id == null) return;
+        const key = String(id).trim().toLowerCase();
+        if (!key) return;
+        if (!byId.has(key)) byId.set(key, []);
+        if (!byId.get(key).some(entry => String(entry.id) === String(card.id))) {
+          byId.get(key).push(card);
+        }
+      });
+      const archetypeKey = scannerNormalizeText(card.archetype);
+      if (archetypeKey) {
+        if (!byArchetype.has(archetypeKey)) byArchetype.set(archetypeKey, []);
+        byArchetype.get(archetypeKey).push(card);
+      }
+      const cardDescriptionTokens = new Set(scannerDescriptionTokens(card.desc));
+      descriptionTokens.push({ card, tokens: cardDescriptionTokens });
+      cardDescriptionTokens.forEach(token => {
+        descriptionFrequency.set(token, (descriptionFrequency.get(token) || 0) + 1);
+      });
       getCardPrintings(card).forEach(printing => {
         const code = scannerNormalizeCode(printing.code);
         if (!code) return;
@@ -178,7 +220,30 @@ function buildScannerIndex() {
       });
     });
 
-    scannerIndex = { cards, byCode, byName };
+    const byDescriptionToken = new Map();
+    const maxDescriptionFrequency = Math.max(12, Math.ceil(cards.length * 0.15));
+    const frequentDescriptionTokens = new Set();
+    descriptionFrequency.forEach((frequency, token) => {
+      if (frequency > maxDescriptionFrequency) frequentDescriptionTokens.add(token);
+    });
+    descriptionTokens.forEach(({ card, tokens }) => {
+      tokens.forEach(token => {
+        if (frequentDescriptionTokens.has(token)) return;
+        if (!byDescriptionToken.has(token)) byDescriptionToken.set(token, []);
+        byDescriptionToken.get(token).push(card);
+      });
+    });
+
+    scannerIndex = {
+      cards,
+      byCode,
+      byName,
+      byId,
+      byArchetype,
+      byDescriptionToken,
+      frequentDescriptionTokens,
+      descriptionDocumentCount: cards.length
+    };
     return scannerIndex;
   }).catch(error => {
     scannerIndexPromise = null;
@@ -301,10 +366,12 @@ function createScannerPipelineState(result, mode) {
     nameUrl: createUrl(result.nameBlob),
     codeSourceUrl: createUrl(result.codeSourceBlob),
     codeUrl: createUrl(result.codeBlob),
+    textSourceUrl: createUrl(result.textSourceBlob),
+    textUrl: createUrl(result.textBlob),
     dimensions: result.dimensions,
     timings: result.timings,
     detected: Boolean(result.detected),
-    detectionConfidence: 0,
+    detectionConfidence: Number(result.detectionConfidence) || 0,
     mode,
     nameMode: mode,
     codeMode: mode
@@ -382,6 +449,8 @@ function createScannerOriginalFallback(dimensions) {
     nameUrl: scannerImageObjectUrl,
     codeSourceUrl: scannerImageObjectUrl,
     codeUrl: scannerImageObjectUrl,
+    textSourceUrl: scannerImageObjectUrl,
+    textUrl: "",
     dimensions: {
       originalWidth: dimensions.width,
       originalHeight: dimensions.height,
@@ -834,7 +903,8 @@ function updateScannerDebugView() {
     ["scannerDebugResized", scannerPipelineState?.cardUrl],
     ["scannerDebugCard", scannerPipelineState?.processedUrl],
     ["scannerDebugName", scannerPipelineState?.nameUrl],
-    ["scannerDebugCode", scannerPipelineState?.codeUrl]
+    ["scannerDebugCode", scannerPipelineState?.codeUrl],
+    ["scannerDebugText", scannerPipelineState?.textUrl]
   ];
   images.forEach(([id, url]) => {
     const image = document.getElementById(id);
@@ -843,10 +913,10 @@ function updateScannerDebugView() {
   });
   const state = scannerDebugState;
   document.getElementById("scannerDebugRaw").textContent = state
-    ? `Name: ${state.rawName || "(none)"}\nSet code: ${state.rawCode || "(none)"}\nRetry name: ${state.retryName || "(not run)"}\nRetry code: ${state.retryCode || "(not run)"}`
+    ? `Name: ${state.rawName || "(none)"}\nSet code: ${state.rawCode || "(none)"}\nCard text: ${state.rawDescription || "(not run)"}\nRetry name: ${state.retryName || "(not run)"}\nRetry code: ${state.retryCode || "(not run)"}`
     : "No OCR result yet.";
   document.getElementById("scannerDebugCorrected").textContent = state
-    ? `Name: ${state.correctedName || "(none)"}\nSet code: ${state.correctedCode || "(none)"}\nName OCR confidence: ${Math.round(state.nameConfidence ?? 0)}%\nCode OCR confidence: ${Math.round(state.codeConfidence ?? 0)}%\nName preprocessing: ${state.nameMode}\nSet code preprocessing: ${state.codeMode}\nCard boundary: ${state.detected ? "detected" : "center crop used"}`
+    ? `Name: ${state.correctedName || "(none)"}\nSet code: ${state.correctedCode || "(none)"}\nCard text: ${state.rawDescription?.replace(/\s+/g, " ").trim() || (state.descriptionConfidence === null ? "(not run)" : "(none)")}\nCard text OCR confidence: ${state.descriptionConfidence === null ? "not run" : `${Math.round(state.descriptionConfidence)}%`}\nName OCR confidence: ${Math.round(state.nameConfidence ?? 0)}%\nCode OCR confidence: ${Math.round(state.codeConfidence ?? 0)}%\nName preprocessing: ${state.nameMode}\nSet code preprocessing: ${state.codeMode}\nCard boundary: ${state.detected ? `detected (${Math.round((state.detectionConfidence || 0) * 100)}%)` : "center crop used"}`
     : "No corrected text yet.";
   const performance = scannerPerformance;
   document.getElementById("scannerDebugMetrics").textContent = performance
@@ -856,7 +926,7 @@ function updateScannerDebugView() {
     performance?.error || "No image processing or worker errors.";
   document.getElementById("scannerDebugCandidates").textContent = scannerCandidateList.length
     ? scannerCandidateList.map(match =>
-      `${match.card.name} | score ${Math.round(match.score * 100)}% | name ${Math.round((match.nameScore || 0) * 100)}% | code ${match.matchedCode || "—"}`
+      `${match.card.name} | score ${Math.round(match.score * 100)}% | name ${Math.round((match.nameScore || 0) * 100)}% | text ${Math.round((match.descriptionScore || 0) * 100)}% | code ${match.matchedCode || "—"}`
     ).join("\n")
     : "No candidates.";
 }
@@ -965,12 +1035,89 @@ function findScannerCodes(text, allowFuzzy = false) {
     .slice(0, 12);
 }
 
-function rankScannerMatches(nameText, codeText = "", nameConfidence = null, codeConfidence = null) {
+function rankScannerDescriptionMatches(text) {
+  if (!scannerIndex?.byDescriptionToken || !text) return new Map();
+  const queryTokens = [...new Set(scannerDescriptionTokens(text))]
+    .filter(token => token.length >= 3 || /\d/.test(token))
+    .sort((left, right) => {
+      const leftFrequency = scannerIndex.byDescriptionToken.get(left)?.length ??
+        scannerIndex.descriptionDocumentCount;
+      const rightFrequency = scannerIndex.byDescriptionToken.get(right)?.length ??
+        scannerIndex.descriptionDocumentCount;
+      return leftFrequency - rightFrequency || right.length - left.length;
+    })
+    .slice(0, 24);
+  if (queryTokens.length < 2) return new Map();
+
+  const candidates = new Map();
+  let totalWeight = 0;
+  let usableTokens = 0;
+  let fuzzyLookups = 0;
+  queryTokens.forEach(queryToken => {
+    let confidence = 1;
+    let entries = scannerIndex.byDescriptionToken.get(queryToken);
+    if (!entries &&
+        !scannerIndex.frequentDescriptionTokens.has(queryToken) &&
+        queryToken.length >= 5 &&
+        fuzzyLookups < 8) {
+      fuzzyLookups += 1;
+      const alternatives = [];
+      scannerIndex.byDescriptionToken.forEach((posting, token) => {
+        if (Math.abs(token.length - queryToken.length) <= 1 &&
+            scannerEditDistanceAtMostOne(queryToken, token)) {
+          alternatives.push([token, posting]);
+        }
+      });
+      if (alternatives.length === 1) {
+        entries = alternatives[0][1];
+        confidence = 0.72;
+      }
+    }
+    if (!entries) return;
+
+    const weight = Math.log(
+      (scannerIndex.descriptionDocumentCount + 1) / (entries.length + 1)
+    );
+    if (weight <= 0) return;
+    totalWeight += weight;
+    usableTokens += 1;
+    entries.forEach(card => {
+      const id = String(card.id);
+      const candidate = candidates.get(id) || {
+        card,
+        weight: 0,
+        matchedTerms: 0
+      };
+      candidate.weight += weight * confidence;
+      candidate.matchedTerms += 1;
+      candidates.set(id, candidate);
+    });
+  });
+
+  if (usableTokens < 2 || totalWeight <= 0) return new Map();
+  return new Map([...candidates.entries()]
+    .map(([id, candidate]) => [id, {
+      score: Math.min(1, candidate.weight / totalWeight),
+      matchedTerms: candidate.matchedTerms
+    }])
+    .filter(([, match]) => match.matchedTerms >= 2 && match.score >= 0.35)
+    .sort((left, right) => right[1].score - left[1].score)
+    .slice(0, 12));
+}
+
+function rankScannerMatches(
+  nameText,
+  codeText = "",
+  nameConfidence = null,
+  codeConfidence = null,
+  descriptionText = ""
+) {
   const lines = [
     ...scannerOcrLines(nameText),
     ...scannerOcrLines(scannerCorrectNameText(nameText))
   ];
   const codeMatches = findScannerCodes(`${codeText}\n${nameText}`, true);
+  const descriptionMatches = rankScannerDescriptionMatches(descriptionText);
   const codeByCard = new Map();
   codeMatches.forEach(match => {
     if (!codeByCard.has(String(match.card.id))) {
@@ -984,17 +1131,30 @@ function rankScannerMatches(nameText, codeText = "", nameConfidence = null, code
       scannerNameSimilarity(card.name, line)
     ));
     const codeMatch = codeByCard.get(String(card.id));
+    const descriptionMatch = descriptionMatches.get(String(card.id));
     const score = codeMatch
-      ? 0.58 * codeMatch.codeValidity +
-        0.2 * nameScore +
-        0.12 * nameScoreConfidence +
-        0.1 * codeScoreConfidence
-      : 0.72 * nameScore + 0.28 * nameScoreConfidence;
+      ? descriptionMatch
+        ? 0.5 * codeMatch.codeValidity +
+          0.14 * nameScore +
+          0.18 * descriptionMatch.score +
+          0.1 * nameScoreConfidence +
+          0.08 * codeScoreConfidence
+        : 0.58 * codeMatch.codeValidity +
+          0.2 * nameScore +
+          0.12 * nameScoreConfidence +
+          0.1 * codeScoreConfidence
+      : descriptionMatch
+        ? 0.18 * nameScore +
+          0.68 * descriptionMatch.score +
+          0.14 * nameScoreConfidence
+        : 0.72 * nameScore + 0.28 * nameScoreConfidence;
     return {
       card,
       matchedCode: codeMatch?.matchedCode || "",
       codeValidity: codeMatch?.codeValidity || 0,
       nameScore,
+      descriptionScore: descriptionMatch?.score || 0,
+      descriptionMatchedTerms: descriptionMatch?.matchedTerms || 0,
       nameConfidence,
       codeConfidence,
       databaseMatch: true,
@@ -1003,7 +1163,10 @@ function rankScannerMatches(nameText, codeText = "", nameConfidence = null, code
   });
 
   return results
-    .filter(result => result.score >= (result.codeValidity ? 0.35 : 0.45))
+    .filter(result => result.score >= (
+      result.codeValidity ? 0.35 :
+        result.descriptionMatchedTerms >= 2 ? 0.25 : 0.45
+    ))
     .sort((left, right) =>
       right.score - left.score ||
       right.codeValidity - left.codeValidity ||
@@ -1185,6 +1348,8 @@ async function recognizeScannerImage() {
 
     let selectedNamePass = firstNamePass;
     let selectedCodePass = firstCodePass;
+    let selectedDescriptionPass = null;
+    let descriptionOcrError = "";
     let retryName = "";
     let retryCode = "";
     stage = "matching";
@@ -1255,7 +1420,7 @@ async function recognizeScannerImage() {
             const alternativeCodePass = await scannerRecognizeRegion(
               worker,
               alternativeCodeUrl,
-              6,
+              11,
               SCANNER_CODE_WHITELIST
             );
             retryCode = alternativeCodePass.text;
@@ -1283,6 +1448,46 @@ async function recognizeScannerImage() {
         }
       }
     }
+
+    const hasExactCode = findScannerCodes(selectedCodePass.text, false)
+      .some(match => match.codeValidity === 1);
+    const hasReliableName = (ranked[0]?.nameScore || 0) >= 0.82 &&
+      (selectedNamePass.confidence ?? 0) >= 68;
+    if (!hasExactCode && !hasReliableName &&
+        scannerPipelineState.textUrl && !scannerPipelineState.fallback) {
+      stage = "OCR";
+      updateScannerProgress(0.78, "Reading card effect text…");
+      setScannerStatus("Name and set code are uncertain. Reading the card text locally.");
+      try {
+        selectedDescriptionPass = await scannerRecognizeRegion(
+          worker,
+          scannerPipelineState.textUrl,
+          6,
+          SCANNER_TEXT_WHITELIST
+        );
+        if (recognitionToken !== scannerRecognitionToken) return;
+        stage = "matching";
+        updateScannerProgress(0.83, "Matching card text against database…");
+        ranked = rankScannerMatches(
+          selectedNamePass.text,
+          selectedCodePass.text,
+          selectedNamePass.confidence,
+          selectedCodePass.confidence,
+          selectedDescriptionPass.text
+        );
+      } catch (error) {
+        if (recognitionToken !== scannerRecognitionToken) return;
+        if (error?.name === "TimeoutError") discardScannerWorker();
+        descriptionOcrError = error?.message || "Unknown card-text OCR error.";
+        const textError = `Card-text OCR failed: ${descriptionOcrError}`;
+        scannerPerformance.error = scannerPerformance.error
+          ? `${scannerPerformance.error}\n${textError}`
+          : textError;
+        console.warn("Card-text OCR failed; keeping existing scanner matches:", error);
+        stage = "matching";
+      }
+    }
+
     scannerPerformance.ocrMs = performance.now() - ocrStartedAt;
     if (recognitionToken !== scannerRecognitionToken) return;
     scannerOcrConfidence = Math.round(
@@ -1292,10 +1497,12 @@ async function recognizeScannerImage() {
     scannerDebugState = {
       rawName: firstNamePass.text,
       rawCode: firstCodePass.text,
+      rawDescription: selectedDescriptionPass?.text || "",
       retryName,
       retryCode,
       correctedName: scannerCorrectNameText(selectedNamePass.text),
       correctedCode: scannerCorrectCodeText(selectedCodePass.text, codeMatches),
+      descriptionConfidence: selectedDescriptionPass?.confidence ?? null,
       mode: scannerPipelineState.mode,
       nameMode: scannerPipelineState.nameMode,
       codeMode: scannerPipelineState.codeMode,
@@ -1307,6 +1514,7 @@ async function recognizeScannerImage() {
     ocrText.textContent =
       `Card name: ${selectedNamePass.text || "No readable name"}\n` +
       `Set code: ${selectedCodePass.text || "No readable code"}\n` +
+      `Card text: ${selectedDescriptionPass?.text || (selectedDescriptionPass ? "No readable card text" : "Not processed; name or set code was sufficient")}\n` +
       `OCR confidence: name ${Math.round(selectedNamePass.confidence ?? 0)}%, code ${Math.round(selectedCodePass.confidence ?? 0)}%`;
     ocrText.hidden = false;
 
@@ -1341,15 +1549,20 @@ async function recognizeScannerImage() {
         ? `Exact set code ${ranked[0].matchedCode} found. Confirm the card and printing below.`
         : ranked[0].codeValidity
           ? `Possible set code ${ranked[0].matchedCode} found. Check the card and select its exact printing.`
-          : "Possible name matches found. Check the card and choose the correct printing."
+          : ranked[0].descriptionMatchedTerms >= 2
+            ? "Possible card-text matches found. Check the card and choose the correct printing."
+            : "Possible name matches found. Check the card and choose the correct printing."
       : "No reliable match was found. Search the local catalog manually.";
     const fallbackNotice = scannerPipelineState.fallback
       ? "Worker preprocessing was unavailable; OCR used the original image. "
       : "";
+    const descriptionErrorNotice = descriptionOcrError
+      ? `Card-text OCR failed (${descriptionOcrError}); other matches are still shown. `
+      : "";
     if (ranked.length) {
-      setScannerStatus(`${fallbackNotice}${outcome}`);
+      setScannerStatus(`${fallbackNotice}${descriptionErrorNotice}${outcome}`);
     } else {
-      setScannerStatus(`${fallbackNotice}${outcome}`, true);
+      setScannerStatus(`${fallbackNotice}${descriptionErrorNotice}${outcome}`, true);
     }
   } catch (error) {
     if (recognitionToken !== scannerRecognitionToken) return;
@@ -1424,7 +1637,7 @@ function renderScannerMatches(matches) {
   scannerCandidateList = matches;
   const container = document.getElementById("scannerMatches");
   if (!matches.length) {
-    container.innerHTML = `<p class="empty">No cards matched. Try another image or search by name or set code.</p>`;
+    container.innerHTML = `<p class="empty">No cards matched. Try another image or search by name, set code, card ID, or archetype.</p>`;
     updateScannerDebugView();
     return;
   }
@@ -1441,7 +1654,9 @@ function renderScannerMatches(matches) {
           ? `Code ~${score}%`
           : match.codeValidity
             ? `Fuzzy code ~${score}%`
-            : `Name ~${score}%`;
+            : match.descriptionMatchedTerms >= 2 && match.descriptionScore > match.nameScore
+              ? `Text ~${Math.round(match.descriptionScore * 100)}%`
+              : `Name ~${score}%`;
     return `
       <button type="button" class="scanner-match" data-scanner-candidate="${index}">
         <img src="${escapeHtml(getCardImageWithFallback(match.card))}" alt="" loading="lazy">
@@ -1473,6 +1688,17 @@ function searchScannerCards() {
     return;
   }
   let results = [];
+
+  const exactIdMatches = scannerIndex.byId.get(query.trim().toLowerCase()) || [];
+  if (exactIdMatches.length) {
+    results = exactIdMatches.map(card => ({
+      card,
+      score: 1,
+      source: "manual"
+    }));
+    renderScannerMatches(results.slice(0, 8));
+    return;
+  }
 
   const exactCodeMatches = scannerIndex.byCode.get(normalizedCode) || [];
   if (exactCodeMatches.length) {
@@ -1507,7 +1733,7 @@ function searchScannerCards() {
     if (codeMatches.size) {
       results = [...codeMatches.values()];
     } else {
-      results = [...scannerIndex.byName.entries()]
+      const nameResults = [...scannerIndex.byName.entries()]
         .map(([name, card]) => ({
           card,
           score: name === queryKey ? 1 :
@@ -1516,6 +1742,24 @@ function searchScannerCards() {
           source: "manual"
         }))
         .filter(match => match.score >= 0.25)
+        .slice(0, 8);
+      const archetypeResults = [...scannerIndex.byArchetype.entries()]
+        .filter(([archetype]) => archetype.includes(queryKey))
+        .flatMap(([archetype, cards]) => cards.map(card => ({
+          card,
+          score: archetype === queryKey
+            ? 0.96
+            : Math.min(0.9, 0.65 + queryKey.length / archetype.length * 0.25),
+          source: "manual"
+        })));
+      const byCard = new Map();
+      [...nameResults, ...archetypeResults].forEach(match => {
+        const key = String(match.card.id);
+        if (!byCard.has(key) || byCard.get(key).score < match.score) {
+          byCard.set(key, match);
+        }
+      });
+      results = [...byCard.values()]
         .sort((left, right) => right.score - left.score)
         .slice(0, 8);
     }
@@ -1564,6 +1808,7 @@ function selectScannerCandidate(index) {
     )
     : -1;
   if (matchingPrinting >= 0) printingSelect.value = String(matchingPrinting);
+  document.getElementById("scannerViewRulings").onclick = () => showRulingsForCard(card);
   document.getElementById("scannerQueueButton").disabled = printings.length === 0;
   selected.hidden = false;
 }
