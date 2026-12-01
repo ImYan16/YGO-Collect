@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'">
 <title>YGO Collect</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -101,6 +102,22 @@
 
     <button
       type="button"
+      class="tool-nav-button"
+      data-page="scanner"
+      aria-label="Scan cards"
+      aria-controls="scanner"
+      title="Scan cards"
+      onclick="showPage('scanner')"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"></path>
+        <path d="M8 9h8v6H8zM10 12h4"></path>
+      </svg>
+      <span>Scan Cards</span>
+    </button>
+
+    <button
+      type="button"
       class="sync-nav-button"
       id="syncTCGButton"
       aria-label="Sync TCG Corner"
@@ -178,6 +195,7 @@
           <p class="subtitle">Keep your collection up to date.</p>
           <div class="dashboard-action-list">
             <button type="button" class="btn primary" onclick="openPurchase()">Add a purchase</button>
+            <button type="button" class="btn" onclick="showPage('scanner')">Scan a card</button>
             <button type="button" class="btn" onclick="showPage('cards')">Browse cards</button>
           </div>
         </div>
@@ -199,6 +217,7 @@
             </select>
           </label>
           <button type="button" class="btn" onclick="openCreateBinder()">Create binder</button>
+          <button type="button" class="btn" onclick="showPage('scanner')">Scan cards</button>
           <button type="button" class="btn primary" onclick="openPurchase()">Add purchase</button>
         </div>
       </div>
@@ -264,6 +283,145 @@
         <span id="collectionPageStatus" aria-live="polite">Page 1 of 1</span>
         <button type="button" class="btn" id="collectionNextPage" onclick="changeCollectionPage(1)" disabled>Next</button>
       </nav>
+    </section>
+
+    <section id="scanner" class="page" aria-labelledby="scannerTitle">
+      <div class="topbar">
+        <div>
+          <h1 id="scannerTitle">Scan Cards</h1>
+          <div class="subtitle">Identify a physical card, confirm its exact printing, then add it to a binder.</div>
+        </div>
+        <button type="button" class="btn" onclick="cancelScannerSession()">Cancel session</button>
+      </div>
+
+      <div class="scanner-layout">
+        <section class="card scanner-capture-card" aria-labelledby="scannerCaptureTitle">
+          <div class="section-head">
+            <h2 id="scannerCaptureTitle">Capture a card</h2>
+            <span class="pill">Images stay on this device</span>
+          </div>
+          <div class="scanner-controls">
+            <button type="button" class="btn primary" id="scannerStartCamera" onclick="startScannerCamera()">Start camera</button>
+            <button type="button" class="btn" id="scannerCapture" onclick="captureScannerFrame()" disabled>Capture</button>
+            <button type="button" class="btn" id="scannerSwitchCamera" onclick="switchScannerCamera()" hidden>Switch camera</button>
+            <button type="button" class="btn" id="scannerRetake" onclick="retakeScannerImage()" hidden>Retake</button>
+            <button type="button" class="btn" id="scannerCancelCapture" onclick="cancelScannerCapture()" hidden>Cancel capture</button>
+            <button type="button" class="btn" id="scannerNext" onclick="startNextScannerCard()" hidden>Scan next card</button>
+            <button type="button" class="btn scanner-upload-button" onclick="document.getElementById('scannerUpload').click()" aria-controls="scannerUpload">Upload image</button>
+            <input id="scannerUpload" type="file" accept="image/*" hidden>
+          </div>
+          <div class="scanner-preview" id="scannerPreview">
+            <video id="scannerVideo" autoplay muted playsinline aria-label="Live camera preview" hidden></video>
+            <img id="scannerCapturedImage" alt="Captured card preview" hidden>
+            <div class="scanner-guide" id="scannerGuide" aria-hidden="true" hidden><span>Fit one card inside the frame</span></div>
+            <div class="scanner-preview-placeholder" id="scannerPlaceholder">Start your camera or choose a card photo.</div>
+          </div>
+          <p id="scannerStatus" class="scanner-status" role="status" aria-live="polite">Camera is off. You can also upload a card image.</p>
+          <div class="scanner-progress" id="scannerProgress" hidden>
+            <progress id="scannerProgressBar" max="1" value="0">0%</progress>
+            <span id="scannerProgressText">Preparing OCR…</span>
+          </div>
+          <div class="scanner-ocr-settings">
+            <label for="scannerPreprocessMode">Preprocessing
+              <select id="scannerPreprocessMode">
+                <option value="original">Original image</option>
+                <option value="adaptive">Adaptive threshold</option>
+                <option value="contrast">High contrast</option>
+                <option value="grayscale">Grayscale</option>
+              </select>
+            </label>
+            <button type="button" class="btn" id="scannerRetry" onclick="retryScannerOcr()" disabled>Retry OCR</button>
+            <button type="button" class="btn" id="scannerCancelProcessing" hidden>Cancel processing</button>
+            <label class="scanner-debug-toggle" for="scannerDebugToggle">
+              <input id="scannerDebugToggle" type="checkbox">
+              Debug mode
+            </label>
+          </div>
+          <p class="scanner-help">Allow camera access in your browser, or upload a clear, well-lit photo with the card facing the camera.</p>
+        </section>
+
+        <section class="card scanner-match-card" aria-labelledby="scannerMatchTitle">
+          <div class="section-head">
+            <h2 id="scannerMatchTitle">Identify and confirm</h2>
+          </div>
+          <label for="scannerSearch">Manual card search
+            <input id="scannerSearch" type="search" placeholder="Search card name or set code" autocomplete="off">
+          </label>
+          <div id="scannerOcrText" class="scanner-ocr-text" hidden></div>
+          <div id="scannerMatches" class="scanner-matches" aria-live="polite">
+            <p class="empty">Capture or upload a card to see likely matches, or search by name or set code.</p>
+          </div>
+          <div id="scannerSelectedCard" class="scanner-selected-card" hidden>
+            <div id="scannerSelectedPreview"></div>
+            <div class="scanner-selected-fields">
+              <strong id="scannerSelectedName"></strong>
+              <span id="scannerSelectedScore" class="pill"></span>
+              <label for="scannerPrinting">Exact printing
+                <select id="scannerPrinting"></select>
+              </label>
+              <label for="scannerQueueQuantity">Quantity
+                <input id="scannerQueueQuantity" type="number" min="1" step="1" value="1">
+              </label>
+              <button type="button" class="btn primary" id="scannerQueueButton" onclick="queueSelectedScannerCard()">Add to scan queue</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section id="scannerDebugPanel" class="card scanner-debug-panel" aria-labelledby="scannerDebugTitle" hidden>
+        <div class="section-head">
+          <div>
+            <h2 id="scannerDebugTitle">OCR debug</h2>
+            <p class="subtitle">Processing and OCR data stays in this browser.</p>
+          </div>
+        </div>
+        <div class="scanner-debug-images">
+          <figure><figcaption>Original capture</figcaption><img id="scannerDebugOriginal" alt="Unprocessed source image"></figure>
+          <figure><figcaption>Resized card image</figcaption><img id="scannerDebugResized" alt="Resized card image"></figure>
+          <figure><figcaption>Processed card image</figcaption><img id="scannerDebugCard" alt="Preprocessed card image"></figure>
+          <figure><figcaption>Card name region</figcaption><img id="scannerDebugName" alt="Preprocessed card name crop"></figure>
+          <figure><figcaption>Set code region</figcaption><img id="scannerDebugCode" alt="Preprocessed card set code crop"></figure>
+        </div>
+        <div class="scanner-debug-metrics">
+          <div><strong>Image and processing timings</strong><pre id="scannerDebugMetrics"></pre></div>
+          <div><strong>Processing errors</strong><pre id="scannerDebugErrors"></pre></div>
+        </div>
+        <div class="scanner-debug-text">
+          <div><strong>Raw OCR output</strong><pre id="scannerDebugRaw"></pre></div>
+          <div><strong>Corrected OCR output</strong><pre id="scannerDebugCorrected"></pre></div>
+          <div><strong>Candidate matches</strong><pre id="scannerDebugCandidates"></pre></div>
+        </div>
+      </section>
+
+      <section class="card scanner-queue-section" aria-labelledby="scannerQueueTitle">
+        <div class="section-head">
+          <div>
+            <h2 id="scannerQueueTitle">Scan queue <span id="scannerQueueCount" class="pill">0 cards</span></h2>
+            <p class="subtitle">Nothing is added to your collection until you save this queue.</p>
+          </div>
+        </div>
+        <div id="scannerQueue" class="scanner-queue">
+          <p class="empty">Your confirmed cards will appear here.</p>
+        </div>
+        <div class="scanner-save-controls">
+          <label for="scannerDestination">Destination binder
+            <select id="scannerDestination"></select>
+          </label>
+          <label for="scannerAcquisitionMode">Add as
+            <select id="scannerAcquisitionMode">
+              <option value="binder">Collection addition (no purchase cost)</option>
+              <option value="purchase">Purchase</option>
+            </select>
+          </label>
+          <label id="scannerUnitPriceField" for="scannerUnitPrice" hidden>Price per copy
+            <input id="scannerUnitPrice" type="number" min="0" step="0.01" value="0">
+          </label>
+          <label id="scannerSellerField" for="scannerSeller" hidden>Seller
+            <input id="scannerSeller" type="text" maxlength="120" placeholder="Optional">
+          </label>
+          <button type="button" class="btn primary" id="scannerSaveButton" onclick="saveScannerQueue()" disabled>Add all to collection</button>
+        </div>
+      </section>
     </section>
 
     <section id="wishlist" class="page" aria-labelledby="wishlistTitle">
@@ -759,6 +917,7 @@
 </div>
 
 <script src="script.js"></script>
+<script src="scanner.js"></script>
 
 </body>
 </html>

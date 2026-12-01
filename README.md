@@ -14,6 +14,14 @@ Track the cards in your collection and manage the number of copies you own.
 
 You can organize cards by their individual printings, sets, rarities, languages, and other card information.
 
+### Card Scanner
+
+Use **Scan Cards** from the main navigation or the Collection page to identify a physical card with your device camera or an image upload. A reusable browser Web Worker resizes a processing copy to at most 1600 pixels, center-crops the card, and runs Original, Grayscale, High Contrast, or Adaptive Threshold processing off the UI thread. It also creates separate enlarged name and set-code regions. Tesseract.js reads those regions locally in your browser; uncertain results receive an alternate preprocessing and OCR pass. Candidate scores combine OCR confidence, fuzzy name similarity, set-code validity, and local catalog matches. When OCR is uncertain, a lightweight artwork hash compares only a few candidates' existing card images; it does not download the full image catalog.
+
+Review the suggested card and select its exact set code, set name, region, and rarity before adding it to a temporary scan queue. You can scan multiple cards, adjust quantities and printings, remove entries, choose a destination binder, and save the queue as collection additions or purchases. Cards are not saved until you confirm the queue. Use **Retry OCR** with **Original image**, **Adaptive threshold**, **High contrast**, or **Grayscale** selected. **Cancel processing** stops the active image or OCR worker while preserving the original image for retry. Worker, decoding, or preprocessing errors stop the progress indicator, are shown separately from OCR failures, and are available in **Debug mode**. Debug mode shows the original, resized and processed images, text regions, OCR output, dimensions, processing durations, errors, and ranked candidates. Scanned images are processed in browser memory and are not uploaded.
+
+Camera access requires `MediaDevices.getUserMedia` and a secure context (HTTPS, as on GitHub Pages, or localhost). Allow camera permission when prompted; use **Switch camera** on devices with multiple cameras. If camera access is unavailable or denied, choose **Upload image** instead. Image preprocessing uses Web Workers, `createImageBitmap`, and worker `OffscreenCanvas`; OCR loads Tesseract.js and its English language data on demand and needs an internet connection unless those resources are cached. On browsers without worker canvas support, choose **Original image** to run OCR directly against the local image without preprocessing. The worker uses a centered card crop rather than perspective correction; keep the card centered and nearly parallel to the camera. OCR currently uses the English model; foreign-language names may not be recognized, though readable set codes can still identify printings. Always verify the suggested card and printing before adding it.
+
 ### Card Database
 
 Browse and search a local Yu-Gi-Oh! card database.
@@ -118,13 +126,14 @@ YGO-Collect/
 ├── data/
 │   └── ...
 ├── index.html
+├── scanner.js
 ├── script.js
 └── style.css
 ```
 
 `index.html` contains the main application interface.
 
-`script.js` contains the application logic, including card loading, collection management, deck management, pricing, banlist handling, and UI interactions.
+`script.js` contains the application logic, including card loading, collection management, deck management, pricing, banlist handling, and UI interactions. `scanner.js` contains the lazy-loaded camera, OCR, card matching, and temporary scan-queue logic.
 
 `style.css` contains the application styling and responsive layout.
 
@@ -163,6 +172,8 @@ Open:
 ```text
 http://localhost:8000
 ```
+
+Use a current desktop or mobile browser to use the camera scanner. Publish through the repository's existing GitHub Pages configuration (the README's default setup uses the `main` branch and repository root); no dedicated deploy workflow, backend, or hosting changes are added.
 
 ## GitHub Pages
 

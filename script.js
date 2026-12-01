@@ -757,6 +757,10 @@ function showPage(page, fromHistory = false) {
   if (!activePage || !activePage.classList.contains("page")) return;
 
   const pageChanged = currentAppPage !== page;
+  if (pageChanged && currentAppPage === "scanner") {
+    window.stopCardScanner?.();
+    window.closeCardScannerWorkers?.();
+  }
   const detailsPanel = document.getElementById("cardDetailsPanel");
   const hadDetailsHistory = cardDetailsHistoryOpen;
   if (pageChanged && currentAppPage === "decks" && page !== "decks") {
@@ -783,7 +787,7 @@ function showPage(page, fromHistory = false) {
   currentAppPage = page;
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   activePage.classList.add("active");
-  document.querySelectorAll("nav button[data-page]").forEach(button => {
+  document.querySelectorAll("nav button[data-page], .tool-nav-button[data-page]").forEach(button => {
     const isActive = button.dataset.page === page;
     button.classList.toggle("active", isActive);
     if (isActive) button.setAttribute("aria-current", "page");
@@ -801,8 +805,9 @@ function showPage(page, fromHistory = false) {
   }
   if(page === "rulings") renderRulingCardMatches();
   if(page === "decks") renderDecks();
+  if(page === "scanner") window.prepareCardScanner?.();
 }
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => showPage(b.dataset.page));
+document.querySelectorAll("nav button[data-page]").forEach(b => b.onclick = () => showPage(b.dataset.page));
 
 const initialHistoryState = window.history.state;
 const restoredPage = initialHistoryState?.ygoCollectPage;
@@ -1555,7 +1560,7 @@ function renderDeckProfile() {
           return `<div class="deck-list-card" data-deck-copy-id="${escapeHtml(copyId)}" draggable="true">
             ${image}
             <span class="deck-list-quantity">${copyNumber}/${cardLimit}</span>
-            <button class="deck-list-remove" title="Remove one copy" onclick="removeCardFromDeck('${escapeHtml(copyId)}')">×</button>
+            <button type="button" class="deck-list-remove" title="Remove one copy" data-remove-deck-copy="${escapeHtml(copyId)}">×</button>
             <div class="deck-list-tooltip">
               <strong>${escapeHtml(name)}</strong>
               <small>${escapeHtml(card?.cardCode || entry.setCode || "")} · ${escapeHtml(rarity)} · Price: ${money(price)}</small>
@@ -4708,7 +4713,7 @@ function renderSpending() {
         <td>${money(p.total)}</td>
         <td class="${gain >= 0 ? "green" : "red"}">${gain >= 0 ? "+" : ""}${money(gain)}</td>
         <td>${escapeHtml(p.seller || "—")}</td>
-        <td><button class="btn" onclick="deletePurchase('${escapeHtml(p.id)}')">Delete</button></td>
+        <td><button type="button" class="btn" data-delete-purchase="${escapeHtml(p.id)}">Delete</button></td>
       </tr>`;
     })()
   ).join("") || `<tr><td colspan="12" class="empty">No purchases recorded.</td></tr>`;
@@ -7232,6 +7237,22 @@ function renderMarketplaceCards() {
 
 document.getElementById("marketCardSearch")
   ?.addEventListener("input", renderMarketplaceCards);
+
+document.getElementById("purchaseTable")
+  ?.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest("[data-delete-purchase]");
+    if (!button) return;
+    void deletePurchase(button.dataset.deletePurchase);
+  });
+
+document.getElementById("deckProfile")
+  ?.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest("[data-remove-deck-copy]");
+    if (!button) return;
+    removeCardFromDeck(button.dataset.removeDeckCopy);
+  });
 
 document
   .getElementById("marketCardGrid")
