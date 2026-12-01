@@ -298,7 +298,7 @@ function getScannerImageWorker() {
   if (typeof Worker !== "function") {
     throw new Error("This browser does not support background image processing.");
   }
-  const worker = new Worker(new URL("scanner-image-worker.js", document.baseURI));
+  const worker = new Worker(new URL("scanner-image-worker.js?v=2", document.baseURI));
   scannerImageWorkerInstance = worker;
   worker.addEventListener("message", event => {
     const message = event.data || {};
@@ -374,7 +374,8 @@ function createScannerPipelineState(result, mode) {
     detectionConfidence: Number(result.detectionConfidence) || 0,
     mode,
     nameMode: mode,
-    codeMode: mode
+    codeMode: mode,
+    textMode: mode
   };
 }
 
@@ -465,6 +466,7 @@ function createScannerOriginalFallback(dimensions) {
     mode: "original",
     nameMode: "original",
     codeMode: "original",
+    textMode: "not available",
     fallback: true
   };
 }
@@ -913,10 +915,10 @@ function updateScannerDebugView() {
   });
   const state = scannerDebugState;
   document.getElementById("scannerDebugRaw").textContent = state
-    ? `Name: ${state.rawName || "(none)"}\nSet code: ${state.rawCode || "(none)"}\nCard text: ${state.rawDescription || "(not run)"}\nRetry name: ${state.retryName || "(not run)"}\nRetry code: ${state.retryCode || "(not run)"}`
+    ? `Name: ${state.rawName || "(none)"}\nSet code: ${state.rawCode || "(none)"}\nCard text: ${state.rawDescription || "(not run)"}\nRetry name: ${state.retryName || "(not run)"}\nRetry code: ${state.retryCode || "(not run)"}\nRetry card text: ${state.retryDescription || "(not run)"}`
     : "No OCR result yet.";
   document.getElementById("scannerDebugCorrected").textContent = state
-    ? `Name: ${state.correctedName || "(none)"}\nSet code: ${state.correctedCode || "(none)"}\nCard text: ${state.rawDescription?.replace(/\s+/g, " ").trim() || (state.descriptionConfidence === null ? "(not run)" : "(none)")}\nCard text OCR confidence: ${state.descriptionConfidence === null ? "not run" : `${Math.round(state.descriptionConfidence)}%`}\nName OCR confidence: ${Math.round(state.nameConfidence ?? 0)}%\nCode OCR confidence: ${Math.round(state.codeConfidence ?? 0)}%\nName preprocessing: ${state.nameMode}\nSet code preprocessing: ${state.codeMode}\nCard boundary: ${state.detected ? `detected (${Math.round((state.detectionConfidence || 0) * 100)}%)` : "center crop used"}`
+    ? `Name: ${state.correctedName || "(none)"}\nSet code: ${state.correctedCode || "(none)"}\nCard text: ${state.correctedDescription?.replace(/\s+/g, " ").trim() || (state.descriptionConfidence === null ? "(not run)" : "(none)")}\nCard text OCR confidence: ${state.descriptionConfidence === null ? "not run" : `${Math.round(state.descriptionConfidence)}%`}\nName OCR confidence: ${Math.round(state.nameConfidence ?? 0)}%\nCode OCR confidence: ${Math.round(state.codeConfidence ?? 0)}%\nName preprocessing: ${state.nameMode}\nSet code preprocessing: ${state.codeMode}\nCard text preprocessing: ${state.textMode || "not run"}\nCard boundary: ${state.detected ? `detected (${Math.round((state.detectionConfidence || 0) * 100)}%)` : "center crop used"}`
     : "No corrected text yet.";
   const performance = scannerPerformance;
   document.getElementById("scannerDebugMetrics").textContent = performance
@@ -1349,9 +1351,11 @@ async function recognizeScannerImage() {
     let selectedNamePass = firstNamePass;
     let selectedCodePass = firstCodePass;
     let selectedDescriptionPass = null;
+    let initialDescriptionPass = null;
     let descriptionOcrError = "";
     let retryName = "";
     let retryCode = "";
+    let retryDescription = "";
     stage = "matching";
     updateScannerProgress(0.58, "Matching card against database…");
     setScannerStatus("Matching recognized text against the local card database.");
@@ -1368,11 +1372,12 @@ async function recognizeScannerImage() {
       (selectedNamePass.confidence ?? 0) < 62 ||
       !initialExactCode ||
       (selectedCodePass.confidence ?? 0) < 58;
+    const alternateMode = mode === "adaptive" ? "contrast" : "adaptive";
+    let alternativeTextUrl = "";
 
     if (uncertain) {
       stage = "preprocessing";
       updateScannerProgress(0.62, "Reprocessing uncertain text…");
-      const alternateMode = mode === "adaptive" ? "contrast" : "adaptive";
       const retryNameNeeded = (selectedNamePass.confidence ?? 0) < 68 ||
         !ranked.length ||
         (ranked[0].nameScore || 0) < 0.7;
@@ -1391,7 +1396,12 @@ async function recognizeScannerImage() {
           scannerPerformance.regionExtractionMs += alternate.result.timings.regionExtractionMs;
           const alternativeNameUrl = URL.createObjectURL(alternate.result.nameBlob);
           const alternativeCodeUrl = URL.createObjectURL(alternate.result.codeBlob);
-          scannerPipelineUrls.push(alternativeNameUrl, alternativeCodeUrl);
+          alternativeTextUrl = URL.createObjectURL(alternate.result.textBlob);
+          scannerPipelineUrls.push(
+            alternativeNameUrl,
+            alternativeCodeUrl,
+            alternativeTextUrl
+          );
           stage = "OCR";
           if (retryNameNeeded) {
             updateScannerProgress(0.66, "Retrying card name OCR…");
@@ -1465,7 +1475,15 @@ async function recognizeScannerImage() {
           6,
           SCANNER_TEXT_WHITELIST
         );
+        initialDescriptionPass = selectedDescriptionPass;
         if (recognitionToken !== scannerRecognitionToken) return;
+        const primaryDescriptionMatches = rankScannerDescriptionMatches(
+          selectedDescriptionPass.text
+        );
+        const primaryTop = [...primaryDescriptionMatches.values()]
+          .sort((left, right) =>
+            right.score - left.score || right.matchedTerms - left.matchedTerms
+          )[0];
         stage = "matching";
         updateScannerProgress(0.83, "Matching card text against database…");
         ranked = rankScannerMatches(
@@ -1475,6 +1493,55 @@ async function recognizeScannerImage() {
           selectedCodePass.confidence,
           selectedDescriptionPass.text
         );
+        if (alternativeTextUrl &&
+            ((selectedDescriptionPass.confidence ?? 0) < 90 ||
+              (primaryTop?.score || 0) < 0.9)) {
+          stage = "OCR";
+          updateScannerProgress(0.86, `Retrying card text OCR with ${alternateMode}…`);
+          const alternativeDescriptionPass = await scannerRecognizeRegion(
+            worker,
+            alternativeTextUrl,
+            6,
+            SCANNER_TEXT_WHITELIST
+          );
+          if (recognitionToken !== scannerRecognitionToken) return;
+          const alternativeDescriptionMatches = rankScannerDescriptionMatches(
+            alternativeDescriptionPass.text
+          );
+          const alternativeTop = [...alternativeDescriptionMatches.values()]
+            .sort((left, right) =>
+              right.score - left.score || right.matchedTerms - left.matchedTerms
+            )[0];
+          const quality = match => match
+            ? match.score + Math.min(0.25, match.matchedTerms * 0.025)
+            : 0;
+          const primaryCardId = [...primaryDescriptionMatches.entries()]
+            .sort((left, right) => right[1].score - left[1].score)[0]?.[0];
+          const alternativeCardId = [...alternativeDescriptionMatches.entries()]
+            .sort((left, right) => right[1].score - left[1].score)[0]?.[0];
+          const sameCandidateHasMoreEvidence = primaryCardId &&
+            primaryCardId === alternativeCardId &&
+            alternativeTop?.matchedTerms >= (primaryTop?.matchedTerms || 0) + 2 &&
+            alternativeTop.score >= (primaryTop?.score || 0) - 0.12;
+          if (quality(alternativeTop) > quality(primaryTop) + 0.04 ||
+              sameCandidateHasMoreEvidence) {
+            selectedDescriptionPass = alternativeDescriptionPass;
+            retryDescription = alternativeDescriptionPass.text;
+            scannerPipelineState.textUrl = alternativeTextUrl;
+            scannerPipelineState.textMode = alternateMode;
+            ranked = rankScannerMatches(
+              selectedNamePass.text,
+              selectedCodePass.text,
+              selectedNamePass.confidence,
+              selectedCodePass.confidence,
+              selectedDescriptionPass.text
+            );
+          } else {
+            retryDescription = alternativeDescriptionPass.text;
+          }
+        }
+        stage = "matching";
+        updateScannerProgress(0.9, "Finalizing card matches…");
       } catch (error) {
         if (recognitionToken !== scannerRecognitionToken) return;
         if (error?.name === "TimeoutError") discardScannerWorker();
@@ -1497,9 +1564,11 @@ async function recognizeScannerImage() {
     scannerDebugState = {
       rawName: firstNamePass.text,
       rawCode: firstCodePass.text,
-      rawDescription: selectedDescriptionPass?.text || "",
+      rawDescription: initialDescriptionPass?.text || "",
+      correctedDescription: selectedDescriptionPass?.text || "",
       retryName,
       retryCode,
+      retryDescription,
       correctedName: scannerCorrectNameText(selectedNamePass.text),
       correctedCode: scannerCorrectCodeText(selectedCodePass.text, codeMatches),
       descriptionConfidence: selectedDescriptionPass?.confidence ?? null,
@@ -1508,20 +1577,28 @@ async function recognizeScannerImage() {
       codeMode: scannerPipelineState.codeMode,
       detected: scannerPipelineState.detected,
       nameConfidence: selectedNamePass.confidence,
-      codeConfidence: selectedCodePass.confidence
+      codeConfidence: selectedCodePass.confidence,
+      textMode: selectedDescriptionPass
+        ? scannerPipelineState.textMode || scannerPipelineState.mode
+        : "not run"
     };
     const ocrText = document.getElementById("scannerOcrText");
     ocrText.textContent =
       `Card name: ${selectedNamePass.text || "No readable name"}\n` +
       `Set code: ${selectedCodePass.text || "No readable code"}\n` +
       `Card text: ${selectedDescriptionPass?.text || (selectedDescriptionPass ? "No readable card text" : "Not processed; name or set code was sufficient")}\n` +
-      `OCR confidence: name ${Math.round(selectedNamePass.confidence ?? 0)}%, code ${Math.round(selectedCodePass.confidence ?? 0)}%`;
+      `Alternate card text: ${retryDescription || "Not processed"}\n` +
+      `OCR confidence: name ${Math.round(selectedNamePass.confidence ?? 0)}%, code ${Math.round(selectedCodePass.confidence ?? 0)}%, text ${selectedDescriptionPass ? `${Math.round(selectedDescriptionPass.confidence ?? 0)}%` : "not run"}`;
     ocrText.hidden = false;
 
     let finalMatches = ranked;
+    const hasStrongDescriptionMatch = ranked.some(match =>
+      match.descriptionMatchedTerms >= 3 && match.descriptionScore >= 0.65
+    );
     if (navigator.onLine !== false &&
         !ranked.some(match => match.codeValidity >= 0.94) &&
-        ranked[0]?.score < 0.78) {
+        !hasStrongDescriptionMatch &&
+        (!ranked.length || ranked[0].score < 0.78)) {
       stage = "matching";
       setScannerStatus("Name match is uncertain. Comparing artwork for likely cards…");
       updateScannerProgress(0.84, "Matching card artwork…");
@@ -1539,6 +1616,7 @@ async function recognizeScannerImage() {
     scannerOcrMatches = finalMatches.map(match => ({
       ...match,
       ocrConfidence: scannerOcrConfidence,
+      descriptionConfidence: selectedDescriptionPass?.confidence ?? null,
       source: match.source || "ocr"
     }));
     scannerPerformance.totalMs = performance.now() - totalStartedAt;
@@ -1785,12 +1863,16 @@ function selectScannerCandidate(index) {
         ? "Exact set code"
         : match.codeValidity
           ? "Likely set code"
-          : "Card name";
+          : match.descriptionMatchedTerms >= 2 &&
+              match.descriptionScore > match.nameScore
+            ? "Card text"
+            : "Card name";
     score.textContent =
       `${basis} · match ${Math.round(match.score * 100)}% · ` +
       `name ${Math.round(match.nameScore * 100)}% · ` +
       `set code ${Math.round(match.codeValidity * 100)}% · ` +
-      `OCR name ${Math.round(match.nameConfidence ?? 0)}% / code ${Math.round(match.codeConfidence ?? 0)}%`;
+      `OCR name ${Math.round(match.nameConfidence ?? 0)}% / code ${Math.round(match.codeConfidence ?? 0)}%` +
+      `${match.descriptionConfidence === null ? "" : ` / text ${Math.round(match.descriptionConfidence)}%`}`;
   }
   document.getElementById("scannerSelectedPreview").innerHTML =
     `<img src="${escapeHtml(getCardImageWithFallback(card))}" alt="${escapeHtml(card.name)}">`;

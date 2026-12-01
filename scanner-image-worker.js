@@ -2,7 +2,7 @@ const MAX_IMAGE_SIDE = 1600;
 const CARD_RATIO = 2.5 / 3.5;
 const CARD_NAME_REGION = { x: 0.035, y: 0.02, width: 0.86, height: 0.125 };
 const CARD_CODE_REGION = { x: 0.62, y: 0.72, width: 0.35, height: 0.11 };
-const CARD_TEXT_REGION = { x: 0.055, y: 0.555, width: 0.89, height: 0.33 };
+const CARD_TEXT_REGION = { x: 0.055, y: 0.755, width: 0.89, height: 0.17 };
 const MAX_TEXT_REGION_WIDTH = 1600;
 const MAX_TEXT_REGION_HEIGHT = 1200;
 
