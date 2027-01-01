@@ -269,7 +269,7 @@
   "AE": {
     "name": "Asian English OCG",
     "source": "https://www.db.yugioh-card.com/yugiohdb/forbidden_limited.action?request_locale=ae",
-    "updated": "2026-10-01",
+    "updated": "2027-01-01",
     "Forbidden": [
       "Abyss Dweller",
       "Amazoness Archer",
@@ -307,6 +307,8 @@
       "Ultimate Offering"
     ],
     "Limited": [
+      "Anti-Spell Fragrance",
+      "Appointer of the Red Lotus",
       "Bonfire",
       "Branded Fusion",
       "Bystial Magnamhut",
@@ -315,11 +317,13 @@
       "Dimension Shifter",
       "Dimensional Barrier",
       "Droll & Lock Bird",
+      "Elfnote Tinia",
       "Ext Ryzeal",
       "Foolish Burial",
       "Gold Sarcophagus",
       "Gozen Match",
       "Harpie's Feather Duster",
+      "Heat Wave",
       "Heavy Storm",
       "Herald of the Arc Light",
       "K9-66a Jokul",
@@ -334,6 +338,7 @@
       "Mitsurugi Prayers",
       "Monster Reborn",
       "Pre-Preparation of Rites",
+      "Prohibited Power Patron Portal - Terminus",
       "Rahu Dracotail",
       "Red Reboot",
       "Reinforcement of the Army",
@@ -352,7 +357,6 @@
     "Semi-Limited": [
       "Ash Blossom & Joyous Spring",
       "Called by the Grave",
-      "Diabellstar the Black Witch",
       "Fiendsmith Engraver",
       "Fiendsmith's Tract",
       "Ice Ryzeal",
@@ -364,6 +368,7 @@
       "Sky Striker Mobilize - Engage!",
       "Snake-Eye Ash",
       "Snake-Eyes Poplar",
+      "The Fallen & The Virtuous",
       "Vanquish Soul Razen"
     ]
   },
